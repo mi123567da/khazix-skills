@@ -181,11 +181,25 @@ def is_link(st):
     return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in (0xA0000003, 0xA000000C)
 
 
+def is_scan_dir(path):
+    """Check the root itself: Downloads and dev caches can be junctions too."""
+    try:
+        st = os.lstat(os.path.normpath(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # Optional scan target is absent.
+    except OSError as e:
+        SCAN_ERRORS.add(str(e))
+        return False
+    return stat.S_ISDIR(st.st_mode) and not is_link(st)
+
+
 def dir_size_bytes(path, sizes=None):
     """Postorder traversal: no recursion, no junctions, reuse totals within one scan."""
     if sizes is None:
         sizes = {}
     path = os.path.abspath(path)
+    if not is_scan_dir(path):
+        return 0
     stack = [(path, False)]
     children = {}
     while stack:
@@ -223,7 +237,7 @@ SCAN_ERRORS = set()
 
 def scandir_children(path, min_kb=51200, limit=40, sizes=None):
     """Size every immediate child of `path` via os.scandir. Windows."""
-    if not path or not os.path.isdir(path):
+    if not path or not is_scan_dir(path):
         return []
     results = []
     try:
@@ -313,8 +327,6 @@ def scan_windows():
     ]
     dev = []
     for path in dev_paths:
-        if not os.path.isdir(path):
-            continue
         try:
             kb = dir_size_bytes(path, sizes) // 1024
         except (PermissionError, OSError):
